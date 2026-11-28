@@ -124,13 +124,18 @@ export default async function handler(request) {
         : null;
     }
 
-    const rainValue = numeric(data.V0);
-    const rainCondition = data.V1 == null
-      ? null
-      : String(data.V1);
+    const rainValue = numeric(data.v0 ?? data.V0);
 
-    const distance = numeric(data.V2);
-    const distanceStatus = String(data.V3 ?? "").trim();
+const rainRaw = data.v1 ?? data.V1;
+const rainCondition = rainRaw == null
+  ? null
+  : String(rainRaw);
+
+const distance = numeric(data.v2 ?? data.V2);
+
+const distanceStatus = String(
+  data.v3 ?? data.V3 ?? ""
+).trim();
 
     const validStatus = /^(terdeteksi|kurang stabil)$/i
       .test(distanceStatus);
