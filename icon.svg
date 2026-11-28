@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Logo AgroRain">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0284c7" />
+      <stop offset="55%" stop-color="#0ea5e9" />
+      <stop offset="100%" stop-color="#10b981" />
+    </linearGradient>
+    <linearGradient id="dropGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="100%" stop-color="#e0f2fe" />
+    </linearGradient>
+    <linearGradient id="leafGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#34d399" />
+      <stop offset="100%" stop-color="#059669" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bgGrad)" />
+  <!-- Gelombang permukaan air -->
+  <path d="M56 368 Q132 332 208 368 T360 368 T456 368 L456 432 Q456 456 432 456 L80 456 Q56 456 56 432 Z" fill="#ffffff" fill-opacity="0.22" />
+  <path d="M56 392 Q144 358 232 392 T408 392 L456 392 L456 432 Q456 456 432 456 L80 456 Q56 456 56 432 Z" fill="#ffffff" fill-opacity="0.32" />
+  <!-- Tetesan hujan utama -->
+  <path d="M256 84 C256 84 152 204 152 276 C152 334 198 380 256 380 C314 380 360 334 360 276 C360 204 256 84 256 84 Z" fill="url(#dropGrad)" />
+  <!-- Aksen daun agro di dalam tetesan -->
+  <path d="M256 202 C298 202 324 232 324 272 C324 306 294 334 256 334 C256 294 256 244 256 202 Z" fill="url(#leafGrad)" />
+  <path d="M256 226 C222 232 198 258 198 288 C198 316 224 336 256 334 C244 298 244 258 256 226 Z" fill="#0ea5e9" fill-opacity="0.25" />
+  <path d="M256 224 L256 334" stroke="#ffffff" stroke-width="8" stroke-linecap="round" />
+</svg>
