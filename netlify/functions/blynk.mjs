@@ -1,222 +1,91 @@
-/**
- * Netlify Function: AgroRain Blynk Cloud Proxy
- * Mengambil status perangkat ESP32 dan datastream V0-V3 dari Blynk External API
- * tanpa mengekspos BLYNK_AUTH_TOKEN ke kode frontend.
- */
-
-const NO_CACHE_HEADERS = {
+const HEADERS = {
   "Content-Type": "application/json; charset=utf-8",
-  "Cache-Control": "no-store, no-cache, must-revalidate, proxy-revalidate",
-  Pragma: "no-cache",
-  Expires: "0",
+  "Cache-Control": "no-store"
 };
 
-const REQUEST_TIMEOUT_MS = 8000;
-
-/**
- * Menormalkan nilai BLYNK_SERVER agar selalu berupa host HTTPS yang valid.
- * Contoh input yang diterima: "blynk.cloud", "sgp1.blynk.cloud", "https://sgp1.blynk.cloud/"
- */
-function normalizeBlynkServer(rawServer) {
-  const fallback = "blynk.cloud";
-  const value = (rawServer || fallback).trim();
-  if (!value) {
-    return `https://${fallback}`;
-  }
-
-  const withoutProtocol = value.replace(/^https?:\/\//i, "").replace(/\/+$/, "");
-  if (!/^[a-zA-Z0-9.-]+(:\d+)?$/.test(withoutProtocol)) {
-    throw new Error("Format BLYNK_SERVER tidak valid.");
-  }
-
-  return `https://${withoutProtocol}`;
-}
-
-/**
- * Mengambil resource JSON/teks dengan timeout agar serverless function tidak menggantung.
- */
-async function fetchWithTimeout(url, timeoutMs = REQUEST_TIMEOUT_MS) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-
-  try {
-    const response = await fetch(url, {
-      method: "GET",
-      headers: {
-        Accept: "application/json, text/plain",
-      },
-      cache: "no-store",
-      signal: controller.signal,
-    });
-    return response;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-/**
- * Mem-parsing respons Blynk /external/api/isHardwareConnected menjadi boolean.
- */
-function parseHardwareStatus(rawText) {
-  const normalized = String(rawText || "").trim().toLowerCase();
-  if (normalized === "true") return true;
-  if (normalized === "false") return false;
-  throw new Error("Respons status perangkat dari Blynk tidak dikenali.");
-}
-
-/**
- * Mem-parsing angka dengan aman; mengembalikan null jika tidak valid.
- */
-function parseNumericOrNull(value, { integer = false } = {}) {
-  if (value === null || value === undefined || value === "") {
-    return null;
-  }
-  const num = Number(value);
-  if (!Number.isFinite(num)) {
-    return null;
-  }
-  return integer ? Math.round(num) : num;
-}
-
-/**
- * Menentukan apakah sensor jarak HC-SR04 terdeteksi berdasarkan V3 dan V2.
- */
-function evaluateDistanceSensor(distanceValue, distanceStatusText) {
-  const statusStr = String(distanceStatusText ?? "").trim();
-  const lowered = statusStr.toLowerCase();
-
-  const undetectedKeywords = [
-    "tidak terdeteksi",
-    "not detected",
-    "undetected",
-    "error",
-    "gagal",
-    "timeout",
-    "out of range",
-    "di luar jangkauan",
-    "invalid",
-    "putus",
-    "terputus",
-    "disconnected",
-    "offline",
-    "rusak",
-    "nan",
-    "none",
-    "null",
-    "no echo",
-  ];
-
-  const hasNegativeStatus = undetectedKeywords.some((kw) => lowered.includes(kw));
-
-  if (hasNegativeStatus) {
-    return {
-      detected: false,
-      distanceCm: null,
-      statusText: statusStr || "Tidak terdeteksi",
-    };
-  }
-
-  if (distanceValue === null || !Number.isFinite(distanceValue) || distanceValue < 0) {
-    return {
-      detected: false,
-      distanceCm: null,
-      statusText: statusStr || "Sensor jarak tidak terdeteksi",
-    };
-  }
-
-  return {
-    detected: true,
-    distanceCm: Number(distanceValue.toFixed(2)),
-    statusText: statusStr || "Terdeteksi",
-  };
-}
-
-function jsonResponse(status, payload) {
-  return new Response(JSON.stringify(payload), {
+function jsonResponse(status, data) {
+  return new Response(JSON.stringify(data), {
     status,
-    headers: NO_CACHE_HEADERS,
+    headers: HEADERS
   });
 }
 
+async function getBlynk(url) {
+  const response = await fetch(url, {
+    method: "GET",
+    cache: "no-store",
+    signal: AbortSignal.timeout(8000)
+  });
+
+  const text = await response.text();
+
+  if (!response.ok) {
+    throw new Error(
+      "Blynk HTTP " + response.status
+    );
+  }
+
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
+
 export default async function handler(request) {
+
   if (request.method !== "GET") {
     return jsonResponse(405, {
       ok: false,
-      error: "METHOD_NOT_ALLOWED",
-      message: "Metode HTTP tidak diizinkan. Gunakan GET.",
+      message: "Metode tidak diizinkan."
     });
   }
 
   const token = process.env.BLYNK_AUTH_TOKEN?.trim();
+
   if (!token) {
     return jsonResponse(500, {
       ok: false,
       error: "MISSING_CONFIG",
-      message:
-        "Konfigurasi server belum lengkap: BLYNK_AUTH_TOKEN belum diatur di environment variables Netlify.",
+      message: "BLYNK_AUTH_TOKEN belum diatur."
     });
   }
 
-  let baseUrl;
-  try {
-    baseUrl = normalizeBlynkServer(process.env.BLYNK_SERVER);
-  } catch (err) {
+  const server = (
+    process.env.BLYNK_SERVER || "blynk.cloud"
+  )
+    .trim()
+    .replace(/^https?:\/\//i, "")
+    .replace(/\/+$/, "");
+
+  if (!/^[a-z0-9.-]+$/i.test(server)) {
     return jsonResponse(500, {
       ok: false,
-      error: "INVALID_CONFIG",
-      message: err.message,
+      message: "Format BLYNK_SERVER tidak valid."
     });
   }
 
-  const encodedToken = encodeURIComponent(token);
-  const statusUrl = `${baseUrl}/external/api/isHardwareConnected?token=${encodedToken}`;
-  const datastreamUrl = `${baseUrl}/external/api/get?token=${encodedToken}&V0&V1&V2&V3`;
+  const base = `https://${server}/external/api`;
+  const auth = encodeURIComponent(token);
 
   try {
-    const [hwResponse, dataResponse] = await Promise.all([
-      fetchWithTimeout(statusUrl),
-      fetchWithTimeout(datastreamUrl),
-    ]);
 
-    if (!hwResponse.ok) {
-      const detail = await hwResponse.text().catch(() => "");
-      return jsonResponse(502, {
-        ok: false,
-        error: "BLYNK_API_ERROR",
-        message: `Gagal memeriksa status perangkat Blynk (HTTP ${hwResponse.status}).`,
-        detail: detail.slice(0, 200),
-      });
+    // Memeriksa status ESP32
+    const hardware = await getBlynk(
+      `${base}/isHardwareConnected?token=${auth}`
+    );
+
+    const status = String(hardware)
+      .trim().toLowerCase();
+
+    if (status !== "true" && status !== "false") {
+      throw new Error("Status perangkat tidak valid.");
     }
 
-    if (!dataResponse.ok) {
-      const detail = await dataResponse.text().catch(() => "");
-      return jsonResponse(502, {
-        ok: false,
-        error: "BLYNK_API_ERROR",
-        message: `Gagal mengambil data sensor dari Blynk (HTTP ${dataResponse.status}).`,
-        detail: detail.slice(0, 200),
-      });
-    }
-
-    const hwRawText = await hwResponse.text();
-    const isHardwareConnected = parseHardwareStatus(hwRawText);
-    const datastreams = await dataResponse.json();
-
+    const online = status === "true";
     const fetchedAt = new Date().toISOString();
 
-    const rawRainValue = parseNumericOrNull(datastreams?.V0, { integer: true });
-    const rawRainCondition =
-      datastreams?.V1 !== undefined && datastreams?.V1 !== null
-        ? String(datastreams.V1).trim()
-        : "";
-    const rawWaterDistance = parseNumericOrNull(datastreams?.V2, { integer: false });
-    const rawDistanceStatus =
-      datastreams?.V3 !== undefined && datastreams?.V3 !== null
-        ? String(datastreams.V3).trim()
-        : "";
-
-    // Jika perangkat offline, jangan kirimkan nilai sensor lama seolah-olah pengukuran terbaru.
-    if (!isHardwareConnected) {
+    if (!online) {
       return jsonResponse(200, {
         ok: true,
         isHardwareConnected: false,
@@ -226,34 +95,83 @@ export default async function handler(request) {
           rainCondition: null,
           waterDistanceCm: null,
           distanceStatus: null,
-          distanceDetected: false,
+          distanceDetected: false
         },
-        message: "Perangkat ESP32 offline. Data tidak diperbarui.",
+        message: "ESP32 sedang offline."
       });
     }
 
-    const distanceEval = evaluateDistanceSensor(rawWaterDistance, rawDistanceStatus);
+    // Mengambil datastream Blynk
+    const data = await getBlynk(
+      `${base}/getAll?token=${auth}`
+    );
+
+    if (!data || typeof data !== "object" ||
+        Array.isArray(data)) {
+      throw new Error("Format data Blynk tidak valid.");
+    }
+
+    function numeric(value) {
+      if (
+        value === undefined ||
+        value === null ||
+        value === ""
+      ) return null;
+
+      const number = Number(value);
+      return Number.isFinite(number)
+        ? number
+        : null;
+    }
+
+    const rainValue = numeric(data.V0);
+    const rainCondition = data.V1 == null
+      ? null
+      : String(data.V1);
+
+    const distance = numeric(data.V2);
+    const distanceStatus = String(data.V3 ?? "").trim();
+
+    const validStatus = /^(terdeteksi|kurang stabil)$/i
+      .test(distanceStatus);
+
+    const detected =
+      distance !== null &&
+      distance >= 2 &&
+      distance <= 400 &&
+      validStatus;
 
     return jsonResponse(200, {
       ok: true,
       isHardwareConnected: true,
       fetchedAt,
       sensors: {
-        rainValue: rawRainValue,
-        rainCondition: rawRainCondition || null,
-        waterDistanceCm: distanceEval.distanceCm,
-        distanceStatus: distanceEval.statusText,
-        distanceDetected: distanceEval.detected,
-      },
+        rainValue: rainValue,
+        rainCondition: rainCondition,
+        waterDistanceCm: detected
+          ? Number(distance.toFixed(2))
+          : null,
+        distanceStatus: distanceStatus ||
+          "Tidak terdeteksi",
+        distanceDetected: detected
+      }
     });
+
   } catch (error) {
-    const isTimeout = error?.name === "AbortError";
-    return jsonResponse(504, {
+
+    const safeMessage = String(
+      error.message || "Unknown error"
+    ).split(token).join("[REDACTED]")
+     .split(auth).join("[REDACTED]");
+
+    console.error("Blynk error:", safeMessage);
+
+    return jsonResponse(502, {
       ok: false,
-      error: isTimeout ? "BLYNK_TIMEOUT" : "BLYNK_CONNECTION_FAILED",
-      message: isTimeout
-        ? "Koneksi ke server Blynk Cloud melebihi batas waktu (timeout)."
-        : "Tidak dapat terhubung ke server Blynk Cloud.",
+      error: "BLYNK_API_FAILED",
+      message: "Gagal mengambil data Blynk.",
+      detail: safeMessage,
+      server: server
     });
   }
 }
